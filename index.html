@@ -1,0 +1,1679 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Proxi CRM — Suivi Terrain, Carte & Recensement</title>
+  <link rel="icon" type="image/png" href="assets/proxi-crm-icon.png" />
+  <link rel="apple-touch-icon" href="assets/proxi-crm-icon.png" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet (Carte interactive) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- SheetJS (Excel / CSV) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #map-canvas {
+      min-height: 420px;
+      height: 58vh;
+      width: 100%;
+      z-index: 1;
+    }
+    .fade-in {
+      animation: fadeIn 0.2s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col md:flex-row overflow-x-hidden">
+
+  <!-- Toast -->
+  <div id="toast" class="fixed top-4 right-4 z-[90] hidden items-center gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-sm font-medium">
+    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+    <span id="toast-text">OK</span>
+  </div>
+
+  <!-- Sidebar PC -->
+  <aside class="hidden md:flex md:flex-col md:w-64 md:fixed md:inset-y-0 bg-slate-900 text-slate-100 z-30">
+    <div class="p-5 border-b border-slate-800 flex items-center gap-3">
+      <img
+        src="assets/proxi-crm-icon.png"
+        alt="Icône Proxi CRM"
+        onerror="this.onerror=null;this.src='https://placehold.co/80x80/0284c7/ffffff?text=PC';"
+        class="w-10 h-10 rounded-xl object-cover shadow shrink-0 bg-sky-600"
+      />
+      <div>
+        <h1 class="font-bold text-base leading-tight">Proxi CRM</h1>
+        <p class="text-[11px] text-slate-400">Terrain • Carte • Recensement</p>
+      </div>
+    </div>
+
+    <nav class="p-3 space-y-1 flex-1 overflow-y-auto">
+      <button type="button" onclick="switchTab('dashboard')" data-nav="dashboard" class="nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium bg-indigo-600 text-white">
+        <span class="flex items-center gap-2.5"><i data-lucide="layout-dashboard" class="w-4 h-4"></i>Tableau de bord</span>
+      </button>
+      <button type="button" onclick="switchTab('map')" data-nav="map" class="nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800">
+        <span class="flex items-center gap-2.5"><i data-lucide="map" class="w-4 h-4"></i>Carte interactive</span>
+      </button>
+      <button type="button" onclick="switchTab('history')" data-nav="history" class="nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800">
+        <span class="flex items-center gap-2.5"><i data-lucide="list-checks" class="w-4 h-4"></i>Historique</span>
+        <span id="sidebar-count" class="text-xs bg-slate-800 text-slate-200 px-2 py-0.5 rounded-full">0</span>
+      </button>
+      <button type="button" onclick="switchTab('calendar')" data-nav="calendar" class="nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800">
+        <span class="flex items-center gap-2.5"><i data-lucide="calendar-days" class="w-4 h-4"></i>Rendez-vous</span>
+        <span id="sidebar-rdv-count" class="text-xs bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded-full">0</span>
+      </button>
+    </nav>
+
+    <div class="p-3 border-t border-slate-800 space-y-1.5">
+      <button type="button" onclick="openAddAddressModal()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">
+        + Nouvelle adresse
+      </button>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button type="button" onclick="syncCloudNow()" id="btn-cloud-sync" class="col-span-2 py-2 rounded-xl bg-indigo-950 hover:bg-indigo-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold flex items-center justify-center gap-1.5">
+          <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
+          <span id="cloud-sync-label">Cloud : déconnecté</span>
+        </button>
+        <button type="button" onclick="exportDataExcel()" class="py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold">Export Excel</button>
+        <button type="button" onclick="exportDataCSV()" class="py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-semibold">Export CSV</button>
+        <button type="button" onclick="triggerImportFile('.xlsx,.xls,.csv')" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Import Excel/CSV</button>
+        <button type="button" onclick="exportDataJSON()" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Sauvegarde JSON</button>
+      </div>
+      <button type="button" onclick="triggerImportFile('.json')" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium">Restaurer JSON</button>
+      <button type="button" id="btn-install-pwa" onclick="installPwaApp()" class="hidden w-full py-2 rounded-xl bg-indigo-950 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold">Installer l'application</button>
+      <div id="network-status-badge" class="flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-950 text-[11px] text-emerald-400 font-medium">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span>En ligne</span>
+      </div>
+      <button type="button" onclick="resetDemoData()" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium">Réinitialiser démo</button>
+      <input type="file" id="import-file-input" class="hidden" onchange="handleImportFile(event)" />
+    </div>
+  </aside>
+
+  <!-- Header Mobile -->
+  <header class="md:hidden sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <img
+        src="assets/proxi-crm-icon.png"
+        alt="Icône Proxi CRM"
+        onerror="this.onerror=null;this.src='https://placehold.co/64x64/0284c7/ffffff?text=PC';"
+        class="w-8 h-8 rounded-lg object-cover shadow-sm shrink-0 bg-sky-600"
+      />
+      <div>
+        <p class="font-bold text-slate-900 text-base leading-none">Proxi CRM</p>
+        <p id="mobile-header-subtitle" class="text-[11px] text-slate-500 mt-0.5">Tableau de bord</p>
+      </div>
+    </div>
+    <button type="button" onclick="openAddAddressModal()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold">+ Adresse</button>
+  </header>
+
+  <!-- Zone principale -->
+  <main class="flex-1 md:pl-64 pb-20 md:pb-8 min-w-0">
+
+    <!-- VUE 1 : DASHBOARD -->
+    <section id="view-dashboard" class="fade-in p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-2xl font-bold text-slate-900">Tableau de bord</h2>
+          <p class="text-sm text-slate-500">Synthèse des passages, recensements et rendez-vous</p>
+        </div>
+        <div class="inline-flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm gap-1 self-start">
+          <button type="button" onclick="setPeriod(1)" data-period="1" class="period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">1j</button>
+          <button type="button" onclick="setPeriod(7)" data-period="7" class="period-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white">7j</button>
+          <button type="button" onclick="setPeriod(21)" data-period="21" class="period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">21j</button>
+          <button type="button" onclick="setPeriod(60)" data-period="60" class="period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">2 mois</button>
+        </div>
+      </div>
+
+      <div id="kpi-grid" class="grid grid-cols-2 lg:grid-cols-6 gap-3"></div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-900 flex items-center justify-center">
+                <i data-lucide="route" class="w-4 h-4"></i>
+              </span>
+              <h3 class="font-bold text-lg text-slate-900">Mes passages</h3>
+            </div>
+            <span id="passages-total-label" class="font-extrabold text-lg text-indigo-950">0 passages</span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+            <div id="status-bars" class="md:col-span-7 space-y-2.5"></div>
+            <div class="md:col-span-5 flex flex-col items-center justify-center">
+              <div id="passages-donut" class="w-full max-w-[230px] flex items-center justify-center"></div>
+            </div>
+          </div>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <h3 class="font-bold text-slate-900 mb-3">Prochains rendez-vous</h3>
+          <div id="dashboard-upcoming-rdv" class="space-y-2"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VUE 2 : CARTE INTERACTIVE -->
+    <section id="view-map" class="hidden fade-in p-4 md:p-6 lg:p-8 max-w-7xl mx-auto space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-2xl font-bold text-slate-900">Carte interactive</h2>
+          <p class="text-sm text-slate-500">Cliquez sur un marqueur pour consulter, recenser ou modifier</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="map-status-filter" onchange="setMapStatusFilter(this.value)" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700">
+            <option value="all">Tous statuts</option>
+            <option value="a_repasser">À repasser</option>
+            <option value="effectue">Effectué</option>
+            <option value="refuse">Refusé</option>
+            <option value="absent">Absent</option>
+            <option value="vide">Vide</option>
+          </select>
+          <span id="map-visible-count" class="px-2.5 py-2 rounded-xl bg-slate-200/70 text-slate-700 text-xs font-semibold">0 point(s)</span>
+          <button type="button" onclick="centerOnUser()" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Ma position</button>
+          <button type="button" onclick="openAddAddressModal()" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500">+ Ajouter ici</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+          <div id="map-canvas"></div>
+        </div>
+        <div id="map-drawer" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <p class="text-sm text-slate-500">Sélectionnez un point sur la carte pour afficher la fiche logement.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- VUE 3 : HISTORIQUE -->
+    <section id="view-history" class="hidden fade-in p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-2xl font-bold text-slate-900">Historique & Adresses</h2>
+          <p class="text-sm text-slate-500">Recherche, filtres, consultation complète, recensement et suppression</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <input id="history-search" oninput="renderHistory()" type="text" placeholder="Rechercher adresse, occupant..." class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-sm w-60" />
+          <select id="history-status-filter" onchange="renderHistory()" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-sm">
+            <option value="all">Tous statuts</option>
+            <option value="a_repasser">À repasser</option>
+            <option value="effectue">Effectué</option>
+            <option value="refuse">Refusé</option>
+            <option value="absent">Absent</option>
+            <option value="vide">Vide</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="history-list" class="space-y-2.5"></div>
+    </section>
+
+    <!-- VUE 4 : AGENDA / RENDEZ-VOUS -->
+    <section id="view-calendar" class="hidden fade-in p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-4">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div>
+          <h2 class="text-2xl font-bold text-slate-900">Agenda des rendez-vous</h2>
+          <p class="text-sm text-slate-500">Visualisation en Agenda, Semaine ou Mensuel</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex items-center bg-white border border-slate-200 rounded-xl p-1 gap-1">
+            <button type="button" onclick="shiftCalendar(-1)" class="px-2.5 py-1 rounded-lg text-xs font-semibold hover:bg-slate-100">Préc.</button>
+            <button type="button" onclick="resetCalendarToday()" class="px-2.5 py-1 rounded-lg text-xs font-semibold hover:bg-slate-100">Aujourd'hui</button>
+            <button type="button" onclick="shiftCalendar(1)" class="px-2.5 py-1 rounded-lg text-xs font-semibold hover:bg-slate-100">Suiv.</button>
+          </div>
+          <div class="inline-flex bg-white border border-slate-200 rounded-xl p-1 gap-1">
+            <button type="button" onclick="setCalendarMode('agenda')" data-cal-mode="agenda" class="cal-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white">Agenda</button>
+            <button type="button" onclick="setCalendarMode('week')" data-cal-mode="week" class="cal-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Semaine</button>
+            <button type="button" onclick="setCalendarMode('month')" data-cal-mode="month" class="cal-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Mensuel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex items-center justify-between">
+        <span id="calendar-range-label" class="font-semibold text-sm text-slate-900"></span>
+        <span id="calendar-summary" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">0 RDV</span>
+      </div>
+
+      <div id="calendar-container" class="space-y-3"></div>
+    </section>
+  </main>
+
+  <!-- Navigation Bas Mobile -->
+  <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-4 gap-1 z-30">
+    <button type="button" onclick="switchTab('dashboard')" data-mnav="dashboard" class="mnav-btn py-1.5 rounded-xl text-[11px] font-semibold text-indigo-600">Dashboard</button>
+    <button type="button" onclick="switchTab('map')" data-mnav="map" class="mnav-btn py-1.5 rounded-xl text-[11px] font-medium text-slate-500">Carte</button>
+    <button type="button" onclick="switchTab('history')" data-mnav="history" class="mnav-btn py-1.5 rounded-xl text-[11px] font-medium text-slate-500">Historique</button>
+    <button type="button" onclick="switchTab('calendar')" data-mnav="calendar" class="mnav-btn py-1.5 rounded-xl text-[11px] font-medium text-slate-500">RDV</button>
+  </nav>
+
+  <!-- MODALE CONSULTATION (avec Navigation, Appel, Message) -->
+  <div id="detail-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 id="detail-title" class="text-lg font-bold text-slate-900"></h3>
+          <p id="detail-subtitle" class="text-xs text-slate-500"></p>
+        </div>
+        <button type="button" onclick="closeDetailModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold">Fermer</button>
+      </div>
+      <div id="detail-actions-quick" class="grid grid-cols-3 gap-2"></div>
+      <div id="detail-body" class="space-y-2 text-sm text-slate-700"></div>
+      <div id="detail-footer" class="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100"></div>
+    </div>
+  </div>
+
+  <!-- MODALE ÉDITION / CRÉATION -->
+  <div id="edit-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+    <form onsubmit="saveProspectForm(event)" class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <h3 id="edit-modal-title" class="text-lg font-bold text-slate-900">Modifier le passage</h3>
+      <input type="hidden" id="edit-id" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="sm:col-span-2">
+          <label class="text-xs font-semibold text-slate-600">Adresse</label>
+          <div class="mt-1 flex gap-2">
+            <input id="edit-address" required class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-sm" placeholder="Ex: 12 Rue des Lilas, 14500 Vire" />
+            <button type="button" onclick="geocodeEditAddress(true)" id="btn-geocode-address" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold shrink-0">
+              Géocoder
+            </button>
+          </div>
+          <p id="geocode-status-hint" class="text-[11px] text-slate-400 mt-1">Géocodage automatique disponible (BAN / OpenStreetMap).</p>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Occupant</label>
+          <input id="edit-occupant" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Téléphone</label>
+          <input id="edit-phone" type="tel" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Statut</label>
+          <select id="edit-status" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
+            <option value="a_repasser">À repasser</option>
+            <option value="effectue">Effectué</option>
+            <option value="refuse">Refusé</option>
+            <option value="absent">Absent</option>
+            <option value="vide">Vide</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Habitat</label>
+          <select id="edit-habitat" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
+            <option value="Maison">Maison</option>
+            <option value="Appart">Appartement</option>
+          </select>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="text-xs font-semibold text-slate-600">Rendez-vous</label>
+          <input id="edit-rdv" type="datetime-local" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Latitude</label>
+          <input id="edit-lat" type="number" step="any" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Longitude</label>
+          <input id="edit-lng" type="number" step="any" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="text-xs font-semibold text-slate-600">Note</label>
+          <textarea id="edit-note" rows="2" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"></textarea>
+        </div>
+      </div>
+      <div class="flex flex-wrap justify-end gap-2 pt-2">
+        <button type="button" id="edit-delete-btn" onclick="deleteFromEditModal()" class="hidden mr-auto px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-sm font-semibold">Supprimer</button>
+        <button type="button" onclick="closeEditModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm">Annuler</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- MODALE RECENSEMENT -->
+  <div id="census-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+    <form onsubmit="saveCensusForm(event)" class="bg-white rounded-2xl max-w-2xl w-full p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Fiche de recensement</h3>
+          <p id="census-address-label" class="text-xs text-slate-500"></p>
+        </div>
+        <button type="button" onclick="closeCensusModal()" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold">Fermer</button>
+      </div>
+      <input type="hidden" id="census-prospect-id" />
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Type logement</label>
+          <select id="census-housing-type" class="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm">
+            <option>Maison individuelle</option>
+            <option>Appartement</option>
+            <option>Studio</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Occupation</label>
+          <select id="census-occupancy-status" class="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm">
+            <option>Propriétaire</option>
+            <option>Locataire</option>
+            <option>Logement vacant</option>
+            <option>Résidence secondaire</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Pièces</label>
+          <input id="census-rooms" type="number" min="0" class="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+        <div>
+          <label class="text-xs font-semibold text-slate-600">Surface (m²)</label>
+          <input id="census-area" type="number" min="0" class="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm" />
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold uppercase text-slate-500">Occupants</span>
+          <button type="button" onclick="addOccupantRow()" class="px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">+ Occupant</button>
+        </div>
+        <div id="census-occupants-list" class="space-y-2"></div>
+      </div>
+
+      <div>
+        <label class="text-xs font-semibold text-slate-600">Observations</label>
+        <textarea id="census-remarks" rows="2" class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"></textarea>
+      </div>
+
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeCensusModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-sm">Annuler</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold">Enregistrer recensement</button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'proxi_crm_v1_data';
+    const APP_ICON_URL = 'assets/proxi-crm-icon.png';
+    const STATUS = {
+      a_repasser: { label: 'À repasser', color: '#f59e0b', badge: 'bg-amber-100 text-amber-800' },
+      effectue:   { label: 'Effectué',   color: '#10b981', badge: 'bg-emerald-100 text-emerald-800' },
+      refuse:     { label: 'Refusé',     color: '#ef4444', badge: 'bg-rose-100 text-rose-800' },
+      absent:     { label: 'Absent',     color: '#64748b', badge: 'bg-slate-200 text-slate-800' },
+      vide:       { label: 'Vide',       color: '#6366f1', badge: 'bg-indigo-100 text-indigo-800' }
+    };
+
+    const DEMO_DATA = [
+      {
+        id: 1,
+        address: '12 Rue des Lilas, 14500 Vire',
+        occupant: 'Camille Laurent',
+        phone: '0612345678',
+        habitat: 'Maison',
+        status: 'effectue',
+        rendezVous: new Date(Date.now() + 3600e3 * 4).toISOString().slice(0, 16),
+        lat: 48.838, lng: -0.889,
+        note: 'Portail vert, bon accueil.',
+        visitedAt: new Date().toISOString(),
+        census: { housingType: 'Maison individuelle', occupancyStatus: 'Propriétaire', rooms: 5, area: 115, remarks: 'Foyer principal', occupants: [{ nom: 'Laurent', prenom: 'Camille', lien: 'Chef', sexe: 'F', age: 41, activite: 'Cadre' }] }
+      },
+      {
+        id: 2,
+        address: '4 Avenue de la Gare, 14500 Vire',
+        occupant: 'Marc Petit',
+        phone: '0698765432',
+        habitat: 'Appart',
+        status: 'a_repasser',
+        rendezVous: new Date(Date.now() + 86400e3).toISOString().slice(0, 16),
+        lat: 48.842, lng: -0.884,
+        note: 'Rappeler avant 18h.',
+        visitedAt: new Date().toISOString(),
+        census: null
+      }
+    ];
+
+    let prospects = [];
+    let currentTab = 'dashboard';
+    let periodDays = 7;
+    let calendarMode = 'agenda';
+    let calendarAnchor = new Date();
+    let map = null;
+    let markersLayer = null;
+    let selectedMapId = null;
+    let mapStatusFilter = 'all';
+    let deferredPwaPrompt = null;
+
+    // Helpers d'affichage et de formatage
+    function toast(message, duration = 2800) {
+      const el = document.getElementById('toast');
+      const textEl = document.getElementById('toast-text');
+      if (textEl) textEl.textContent = String(message || '');
+      if (!el) return;
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => {
+        el.classList.add('hidden');
+        el.classList.remove('flex');
+      }, duration);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function getDayKey(date) {
+      const d = date instanceof Date ? date : new Date(date);
+      if (Number.isNaN(d.getTime())) return 'date';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    // État synchronisation Cloud (Firestore)
+    let cloudDb = null;
+    let cloudAuth = null;
+    let cloudUser = null;
+    let cloudAppId = 'proxi-crm-default';
+    let cloudUnsubscribe = null;
+    let cloudSyncing = false;
+    let suppressNextCloudPush = false;
+
+    function updateCloudBadge(state, detail = '') {
+      const label = document.getElementById('cloud-sync-label');
+      const btn = document.getElementById('btn-cloud-sync');
+      if (!label || !btn) return;
+      const mapState = {
+        synced: { text: detail || 'Cloud : synchronisé', cls: 'col-span-2 py-2 rounded-xl bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1.5' },
+        syncing: { text: detail || 'Cloud : synchronisation...', cls: 'col-span-2 py-2 rounded-xl bg-indigo-950 hover:bg-indigo-900 border border-indigo-500/40 text-indigo-200 text-[11px] font-semibold flex items-center justify-center gap-1.5' },
+        offline: { text: detail || 'Cloud : mode local', cls: 'col-span-2 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/40 text-slate-300 text-[11px] font-semibold flex items-center justify-center gap-1.5' }
+      };
+      const cfg = mapState[state] || mapState.offline;
+      label.textContent = cfg.text;
+      btn.className = cfg.cls;
+    }
+
+    async function geocodeAddress(address) {
+      const query = String(address || '').trim();
+      if (!query) return null;
+
+      // 1. API Adresse (Base Adresse Nationale - France)
+      try {
+        const res = await fetch(`https://api-adresse.data.gouv.fr/search/?q=${encodeURIComponent(query)}&limit=1`);
+        if (res.ok) {
+          const data = await res.json();
+          const feat = data?.features?.[0];
+          const coords = feat?.geometry?.coordinates;
+          if (Array.isArray(coords) && coords.length >= 2) {
+            return {
+              lat: Number(coords[1]),
+              lng: Number(coords[0]),
+              label: feat.properties?.label || query,
+              source: 'BAN'
+            };
+          }
+        }
+      } catch (e) {
+        // Repli silencieux vers Nominatim
+      }
+
+      // 2. Repli Nominatim (OpenStreetMap)
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+        if (res.ok) {
+          const arr = await res.json();
+          if (Array.isArray(arr) && arr[0]?.lat && arr[0]?.lon) {
+            return {
+              lat: Number(arr[0].lat),
+              lng: Number(arr[0].lon),
+              label: arr[0].display_name || query,
+              source: 'OSM'
+            };
+          }
+        }
+      } catch (e) {
+        // Aucun résultat réseau
+      }
+      return null;
+    }
+
+    async function geocodeEditAddress(showFeedback = true) {
+      const addrInput = document.getElementById('edit-address');
+      const latInput = document.getElementById('edit-lat');
+      const lngInput = document.getElementById('edit-lng');
+      const hint = document.getElementById('geocode-status-hint');
+      const btn = document.getElementById('btn-geocode-address');
+      if (!addrInput || !latInput || !lngInput) return null;
+
+      const address = addrInput.value.trim();
+      if (!address) {
+        if (showFeedback) toast('Saisissez une adresse avant de géocoder');
+        return null;
+      }
+
+      if (btn) { btn.disabled = true; btn.textContent = '...'; }
+      if (hint) hint.textContent = 'Recherche des coordonnées GPS...';
+
+      const result = await geocodeAddress(address);
+
+      if (btn) { btn.disabled = false; btn.textContent = 'Géocoder'; }
+
+      if (result && Number.isFinite(result.lat) && Number.isFinite(result.lng)) {
+        latInput.value = result.lat.toFixed(6);
+        lngInput.value = result.lng.toFixed(6);
+        if (hint) hint.textContent = `Coordonnées trouvées (${result.source}) : ${result.label}`;
+        if (showFeedback) toast(`Adresse géocodée (${result.source})`);
+        return result;
+      }
+
+      if (hint) hint.textContent = 'Coordonnées introuvables, vérifiez ou saisissez lat/lng.';
+      if (showFeedback) toast('Géocodage impossible pour cette adresse');
+      return null;
+    }
+
+    function getCloudCollectionRef() {
+      if (!cloudDb || !cloudUser) return null;
+      const { collection } = window.__firestoreApi || {};
+      if (!collection) return null;
+      return collection(cloudDb, 'artifacts', cloudAppId, 'public', 'data', 'prospects');
+    }
+
+    async function pushProspectToCloud(prospect) {
+      const colRef = getCloudCollectionRef();
+      if (!colRef || !prospect || !navigator.onLine) return;
+      const { doc, setDoc } = window.__firestoreApi || {};
+      if (!doc || !setDoc) return;
+      try {
+        cloudSyncing = true;
+        updateCloudBadge('syncing');
+        const docId = String(prospect.id);
+        await setDoc(doc(colRef, docId), {
+          ...prospect,
+          id: Number(prospect.id),
+          updatedAt: new Date().toISOString(),
+          updatedBy: cloudUser.uid
+        }, { merge: true });
+        updateCloudBadge('synced', `Cloud : ${prospects.length} fiche(s)`);
+      } catch (e) {
+        updateCloudBadge('offline', 'Cloud : erreur sync');
+      } finally {
+        cloudSyncing = false;
+      }
+    }
+
+    async function deleteProspectFromCloud(id) {
+      const colRef = getCloudCollectionRef();
+      if (!colRef || !navigator.onLine) return;
+      const { doc, deleteDoc } = window.__firestoreApi || {};
+      if (!doc || !deleteDoc) return;
+      try {
+        await deleteDoc(doc(colRef, String(id)));
+      } catch (e) {
+        // Ignoré si hors-ligne
+      }
+    }
+
+    async function syncCloudNow() {
+      if (!cloudUser || !cloudDb) {
+        await initCloudSync();
+      }
+      const colRef = getCloudCollectionRef();
+      if (!colRef) {
+        toast('Synchronisation cloud non configurée dans cet environnement');
+        return;
+      }
+      try {
+        cloudSyncing = true;
+        updateCloudBadge('syncing');
+        for (const p of prospects) {
+          await pushProspectToCloud(p);
+        }
+        updateCloudBadge('synced', `Cloud : ${prospects.length} fiche(s)`);
+        toast('Synchronisation cloud terminée');
+      } catch (e) {
+        updateCloudBadge('offline', 'Cloud : échec sync');
+        toast('Erreur de synchronisation cloud');
+      } finally {
+        cloudSyncing = false;
+      }
+    }
+
+    async function initCloudSync() {
+      try {
+        if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+          updateCloudBadge('offline', 'Cloud : mode local');
+          return;
+        }
+        const firebaseConfig = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+        cloudAppId = (typeof __app_id !== 'undefined' && __app_id) ? String(__app_id) : 'geoprospect-default';
+
+        const [appMod, authMod, fsMod] = await Promise.all([
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+          import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js')
+        ]);
+
+        const app = appMod.initializeApp(firebaseConfig);
+        cloudAuth = authMod.getAuth(app);
+        cloudDb = fsMod.getFirestore(app);
+        window.__firestoreApi = fsMod;
+
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await authMod.signInWithCustomToken(cloudAuth, __initial_auth_token);
+        } else {
+          await authMod.signInAnonymously(cloudAuth);
+        }
+        cloudUser = cloudAuth.currentUser;
+        if (!cloudUser) return;
+
+        const colRef = getCloudCollectionRef();
+        if (!colRef) return;
+
+        if (cloudUnsubscribe) cloudUnsubscribe();
+        cloudUnsubscribe = fsMod.onSnapshot(
+          colRef,
+          snap => {
+            if (cloudSyncing) return;
+            const remoteItems = [];
+            snap.forEach(d => {
+              const data = d.data();
+              if (data) remoteItems.push({ ...data, id: Number(data.id) || Number(d.id) || d.id });
+            });
+            if (remoteItems.length > 0) {
+              suppressNextCloudPush = true;
+              prospects = remoteItems.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+              saveData(false);
+              refreshAll();
+              suppressNextCloudPush = false;
+            }
+            updateCloudBadge('synced', `Cloud : ${prospects.length} fiche(s)`);
+          },
+          () => {
+            updateCloudBadge('offline', 'Cloud : accès limité');
+          }
+        );
+      } catch (e) {
+        updateCloudBadge('offline', 'Cloud : mode local');
+      }
+    }
+
+    function openDetailModal(id) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      const cfg = STATUS[p.status] || STATUS.a_repasser;
+      document.getElementById('detail-title').textContent = p.address;
+      document.getElementById('detail-subtitle').textContent = `${cfg.label} • ${p.habitat || 'Maison'}`;
+
+      const navUrl = (Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+        ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`
+        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}`;
+      const cleanPhone = String(p.phone || '').replace(/[^\d+]/g, '');
+      const smsBody = encodeURIComponent(`Bonjour ${p.occupant || ''}, concernant notre rendez-vous au ${p.address}.`.trim());
+
+      document.getElementById('detail-actions-quick').innerHTML = `
+        <a href="${navUrl}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold text-center">Navigation</a>
+        ${cleanPhone
+          ? `<a href="tel:${cleanPhone}" class="py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold text-center">Appeler</a>`
+          : `<button type="button" onclick="closeDetailModal();openEditModal(${p.id})" class="py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">Ajouter tél.</button>`}
+        ${cleanPhone
+          ? `<a href="sms:${cleanPhone}?body=${smsBody}" class="py-2 rounded-xl bg-sky-600 text-white text-xs font-semibold text-center">Message</a>`
+          : `<button type="button" onclick="toast('Numéro manquant')" class="py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold">Message</button>`}
+      `;
+
+      document.getElementById('detail-body').innerHTML = `
+        <p><strong>Occupant :</strong> ${escapeHtml(p.occupant || 'Non renseigné')}</p>
+        <p><strong>Téléphone :</strong> ${escapeHtml(p.phone || 'Non renseigné')}</p>
+        <p><strong>Rendez-vous :</strong> ${p.rendezVous ? new Date(p.rendezVous).toLocaleString('fr-FR') : 'Aucun'}</p>
+        <p><strong>Note :</strong> ${escapeHtml(p.note || 'Aucune')}</p>
+        <p><strong>Recensement :</strong> ${p.census ? `${p.census.housingType}, ${p.census.occupancyStatus}, ${p.census.occupants?.length || 0} occupant(s)` : 'Non réalisé'}</p>
+      `;
+
+      document.getElementById('detail-footer').innerHTML = `
+        <button type="button" onclick="closeDetailModal();openEditModal(${p.id})" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">Modifier</button>
+        <button type="button" onclick="closeDetailModal();openCensusModal(${p.id})" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold">Recensement</button>
+      `;
+      document.getElementById('detail-modal').classList.remove('hidden');
+    }
+
+    function saveData(pushToCloud = true) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(prospects)); } catch (e) {}
+      updateBadges();
+      if (pushToCloud && !suppressNextCloudPush && cloudUser && navigator.onLine) {
+        syncCloudNow();
+      }
+    }
+
+    function closeDetailModal() { document.getElementById('detail-modal').classList.add('hidden'); }
+
+    function openAddAddressModal() {
+      document.getElementById('edit-modal-title').textContent = 'Nouvelle adresse';
+      document.getElementById('edit-delete-btn')?.classList.add('hidden');
+      document.getElementById('edit-id').value = '';
+      document.getElementById('edit-address').value = '';
+      document.getElementById('edit-occupant').value = '';
+      document.getElementById('edit-phone').value = '';
+      document.getElementById('edit-status').value = 'a_repasser';
+      document.getElementById('edit-habitat').value = 'Maison';
+      document.getElementById('edit-rdv').value = '';
+      document.getElementById('edit-lat').value = '48.84';
+      document.getElementById('edit-lng').value = '-0.885';
+      document.getElementById('edit-note').value = '';
+      const hint = document.getElementById('geocode-status-hint');
+      if (hint) hint.textContent = 'Géocodage automatique disponible (BAN / OpenStreetMap).';
+      document.getElementById('edit-modal').classList.remove('hidden');
+    }
+
+    function openEditModal(id) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById('edit-modal-title').textContent = 'Modifier le passage';
+      document.getElementById('edit-delete-btn')?.classList.remove('hidden');
+      document.getElementById('edit-id').value = p.id;
+      document.getElementById('edit-address').value = p.address || '';
+      document.getElementById('edit-occupant').value = p.occupant || '';
+      document.getElementById('edit-phone').value = p.phone || '';
+      document.getElementById('edit-status').value = p.status || 'a_repasser';
+      document.getElementById('edit-habitat').value = p.habitat || 'Maison';
+      document.getElementById('edit-rdv').value = p.rendezVous || '';
+      document.getElementById('edit-lat').value = p.lat ?? '';
+      document.getElementById('edit-lng').value = p.lng ?? '';
+      document.getElementById('edit-note').value = p.note || '';
+      const hint = document.getElementById('geocode-status-hint');
+      if (hint) hint.textContent = 'Cliquez sur Géocoder pour actualiser les coordonnées GPS.';
+      document.getElementById('edit-modal').classList.remove('hidden');
+    }
+
+    function closeEditModal() { document.getElementById('edit-modal').classList.add('hidden'); }
+
+    async function saveProspectForm(e) {
+      e.preventDefault();
+      const rawId = document.getElementById('edit-id').value;
+      const address = document.getElementById('edit-address').value.trim();
+      let lat = Number(document.getElementById('edit-lat').value);
+      let lng = Number(document.getElementById('edit-lng').value);
+
+      // Géocodage automatique si nouvelle adresse ou coordonnées absentes
+      if ((!rawId || !Number.isFinite(lat) || !Number.isFinite(lng)) && address) {
+        const geo = await geocodeAddress(address);
+        if (geo) {
+          lat = geo.lat;
+          lng = geo.lng;
+        }
+      }
+
+      const payload = {
+        address,
+        occupant: document.getElementById('edit-occupant').value.trim(),
+        phone: document.getElementById('edit-phone').value.trim(),
+        status: document.getElementById('edit-status').value,
+        habitat: document.getElementById('edit-habitat').value,
+        rendezVous: document.getElementById('edit-rdv').value,
+        lat: Number.isFinite(lat) ? lat : 48.84,
+        lng: Number.isFinite(lng) ? lng : -0.885,
+        note: document.getElementById('edit-note').value.trim(),
+        visitedAt: new Date().toISOString()
+      };
+      if (rawId) {
+        const idx = prospects.findIndex(x => x.id === Number(rawId));
+        if (idx !== -1) prospects[idx] = { ...prospects[idx], ...payload };
+      } else {
+        const nextId = prospects.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+        prospects.unshift({ id: nextId, census: null, ...payload });
+      }
+      saveData();
+      closeEditModal();
+      refreshAll();
+      toast('Fiche enregistrée');
+    }
+
+    function openCensusModal(id) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      document.getElementById('census-prospect-id').value = p.id;
+      document.getElementById('census-address-label').textContent = p.address;
+      document.getElementById('census-housing-type').value = p.census?.housingType || 'Maison individuelle';
+      document.getElementById('census-occupancy-status').value = p.census?.occupancyStatus || 'Propriétaire';
+      document.getElementById('census-rooms').value = p.census?.rooms ?? '';
+      document.getElementById('census-area').value = p.census?.area ?? '';
+      document.getElementById('census-remarks').value = p.census?.remarks || '';
+      const list = document.getElementById('census-occupants-list');
+      list.innerHTML = '';
+      const occs = p.census?.occupants?.length ? p.census.occupants : [{ nom: p.occupant || '', prenom: '', lien: 'Chef', sexe: '', age: '', activite: '' }];
+      occs.forEach(addOccupantRow);
+      document.getElementById('census-modal').classList.remove('hidden');
+    }
+
+    function closeCensusModal() { document.getElementById('census-modal').classList.add('hidden'); }
+
+    function addOccupantRow(o = {}) {
+      const list = document.getElementById('census-occupants-list');
+      const div = document.createElement('div');
+      div.className = 'occ-row grid grid-cols-2 sm:grid-cols-6 gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200';
+      div.innerHTML = `
+        <input placeholder="Nom" value="${escapeHtml(o.nom || '')}" class="occ-nom px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white" />
+        <input placeholder="Prénom" value="${escapeHtml(o.prenom || '')}" class="occ-prenom px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white" />
+        <input placeholder="Lien" value="${escapeHtml(o.lien || '')}" class="occ-lien px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white" />
+        <input placeholder="Sexe" value="${escapeHtml(o.sexe || '')}" class="occ-sexe px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white" />
+        <input placeholder="Âge" type="number" value="${escapeHtml(o.age ?? '')}" class="occ-age px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white" />
+        <button type="button" onclick="this.parentElement.remove()" class="px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">Retirer</button>
+      `;
+      list.appendChild(div);
+    }
+
+    function saveCensusForm(e) {
+      e.preventDefault();
+      const id = Number(document.getElementById('census-prospect-id').value);
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      const occupants = Array.from(document.querySelectorAll('#census-occupants-list .occ-row')).map(row => ({
+        nom: row.querySelector('.occ-nom').value.trim(),
+        prenom: row.querySelector('.occ-prenom').value.trim(),
+        lien: row.querySelector('.occ-lien').value.trim(),
+        sexe: row.querySelector('.occ-sexe').value.trim(),
+        age: row.querySelector('.occ-age').value ? Number(row.querySelector('.occ-age').value) : ''
+      })).filter(o => o.nom || o.prenom);
+
+      p.census = {
+        housingType: document.getElementById('census-housing-type').value,
+        occupancyStatus: document.getElementById('census-occupancy-status').value,
+        rooms: document.getElementById('census-rooms').value ? Number(document.getElementById('census-rooms').value) : '',
+        area: document.getElementById('census-area').value ? Number(document.getElementById('census-area').value) : '',
+        remarks: document.getElementById('census-remarks').value.trim(),
+        occupants,
+        updatedAt: new Date().toISOString()
+      };
+      if (occupants[0]?.nom) p.occupant = `${occupants[0].prenom ? occupants[0].prenom + ' ' : ''}${occupants[0].nom}`;
+      saveData();
+      closeCensusModal();
+      refreshAll();
+      toast('Recensement enregistré');
+    }
+
+    function deleteProspect(id) {
+      const p = prospects.find(x => x.id === id);
+      if (!p) return;
+      prospects = prospects.filter(x => x.id !== id);
+      if (selectedMapId === id) {
+        selectedMapId = null;
+        const d = document.getElementById('map-drawer');
+        if (d) d.innerHTML = '<p class="text-sm text-slate-500">Fiche supprimée.</p>';
+      }
+      deleteProspectFromCloud(id);
+      saveData(false);
+      closeEditModal();
+      closeDetailModal();
+      refreshAll();
+      toast(`Fiche supprimée : ${p.address}`);
+    }
+
+    function deleteFromEditModal() {
+      const v = document.getElementById('edit-id').value;
+      if (v) deleteProspect(Number(v));
+    }
+
+    function initMap() {
+      if (map || typeof L === 'undefined') return;
+      const el = document.getElementById('map-canvas');
+      if (!el) return;
+      const visible = getMapFilteredProspects();
+      const start = visible.find(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+        || prospects.find(p => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)));
+      map = L.map('map-canvas').setView([start ? Number(start.lat) : 48.84, start ? Number(start.lng) : -0.885], 14);
+
+      // Couche cartographique locale sans clé API (évite "API KEY REQUIRED" et les blocages OSM en iframe)
+      const LocalGridLayer = L.GridLayer.extend({
+        createTile: function (coords) {
+          const tile = document.createElement('canvas');
+          const size = this.getTileSize();
+          tile.width = size.x;
+          tile.height = size.y;
+          const ctx = tile.getContext('2d');
+
+          // Fond clair façon plan urbain
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(0, 0, size.x, size.y);
+
+          // Îlots urbains discrets déterministes par coordonnées
+          const seed = Math.abs((coords.x * 73856093) ^ (coords.y * 19349663) ^ (coords.z * 83492791));
+          ctx.fillStyle = '#eef2f6';
+          for (let i = 0; i < 4; i++) {
+            const bx = ((seed >> (i * 3)) % 3) * (size.x / 3) + 14;
+            const by = ((seed >> (i * 5 + 1)) % 3) * (size.y / 3) + 14;
+            const bw = size.x / 3 - 28;
+            const bh = size.y / 3 - 28;
+            if (bw > 10 && bh > 10) {
+              ctx.fillRect(bx, by, bw, bh);
+            }
+          }
+
+          // Axes secondaires
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 1;
+          for (let g = 64; g < size.x; g += 64) {
+            ctx.beginPath();
+            ctx.moveTo(g, 0);
+            ctx.lineTo(g, size.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, g);
+            ctx.lineTo(size.x, g);
+            ctx.stroke();
+          }
+
+          // Bordure de tuile et repère discret
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(0.5, 0.5, size.x - 1, size.y - 1);
+
+          ctx.fillStyle = '#64748b';
+          ctx.font = '600 10px Inter, sans-serif';
+          ctx.fillText(`Z${coords.z} · ${coords.x}, ${coords.y}`, 8, 16);
+
+          return tile;
+        }
+      });
+
+      new LocalGridLayer({ tileSize: 256, maxZoom: 19 }).addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+      renderMapMarkers();
+    }
+
+    function getMapFilteredProspects() {
+      if (!mapStatusFilter || mapStatusFilter === 'all') return prospects;
+      return prospects.filter(p => (p.status || 'a_repasser') === mapStatusFilter);
+    }
+
+    function setMapStatusFilter(status) {
+      mapStatusFilter = status || 'all';
+      const select = document.getElementById('map-status-filter');
+      if (select && select.value !== mapStatusFilter) select.value = mapStatusFilter;
+
+      if (selectedMapId !== null) {
+        const stillVisible = getMapFilteredProspects().some(p => p.id === selectedMapId);
+        if (!stillVisible) {
+          selectedMapId = null;
+          const drawer = document.getElementById('map-drawer');
+          if (drawer) {
+            drawer.innerHTML = '<p class="text-sm text-slate-500">Sélectionnez un point sur la carte pour afficher la fiche logement.</p>';
+          }
+        }
+      }
+
+      if (!map && currentTab === 'map') initMap();
+      renderMapMarkers();
+    }
+
+    function renderMapMarkers() {
+      const filtered = getMapFilteredProspects();
+      const countEl = document.getElementById('map-visible-count');
+      if (countEl) countEl.textContent = `${filtered.length} point(s)`;
+
+      if (!map || !markersLayer || typeof L === 'undefined') return;
+      markersLayer.clearLayers();
+      filtered.forEach(p => {
+        const lat = Number(p.lat);
+        const lng = Number(p.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const cfg = STATUS[p.status] || STATUS.a_repasser;
+        const marker = L.circleMarker([lat, lng], {
+          radius: selectedMapId === p.id ? 11 : 8,
+          fillColor: cfg.color,
+          color: '#ffffff',
+          weight: 2,
+          opacity: 1,
+          fillOpacity: 0.92
+        });
+        marker.on('click', () => {
+          selectedMapId = p.id;
+          renderMapMarkers();
+          const drawer = document.getElementById('map-drawer');
+          if (drawer) {
+            drawer.innerHTML = `
+              <div class="space-y-3">
+                <div>
+                  <span class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${cfg.badge}">${cfg.label}</span>
+                  <h4 class="font-bold text-slate-900 mt-1.5">${escapeHtml(p.address)}</h4>
+                  <p class="text-xs text-slate-500">${escapeHtml(p.occupant || 'Occupant non renseigné')}</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="openDetailModal(${p.id})" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">Consulter</button>
+                  <button type="button" onclick="openEditModal(${p.id})" class="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-semibold">Modifier</button>
+                  <button type="button" onclick="deleteProspect(${p.id})" class="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">Supprimer</button>
+                </div>
+              </div>
+            `;
+          }
+        });
+        marker.addTo(markersLayer);
+      });
+    }
+
+    function centerOnUser() {
+      initMap();
+      if (!map) {
+        toast('Carte indisponible');
+        return;
+      }
+      if (!navigator.geolocation) {
+        toast('Géolocalisation non supportée');
+        return;
+      }
+      toast('Recherche de votre position...');
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const { latitude, longitude } = pos.coords;
+          map.setView([latitude, longitude], 16);
+          L.circleMarker([latitude, longitude], {
+            radius: 9,
+            fillColor: '#2563eb',
+            color: '#ffffff',
+            weight: 3,
+            fillOpacity: 1
+          }).addTo(markersLayer).bindPopup('Vous êtes ici').openPopup();
+          toast('Position centrée');
+        },
+        () => {
+          toast('Impossible de récupérer votre position');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    function buildExportRows() {
+      return prospects.map(p => ({
+        id: p.id, adresse: p.address || '', occupant: p.occupant || '', telephone: p.phone || '',
+        habitat: p.habitat || 'Maison', statut: p.status || 'a_repasser', rendezVous: p.rendezVous || '',
+        lat: p.lat ?? '', lng: p.lng ?? '', note: p.note || '',
+        typeLogement: p.census?.housingType || '', statutOccupation: p.census?.occupancyStatus || '',
+        nbOccupants: p.census?.occupants?.length || 0
+      }));
+    }
+
+    function downloadBlob(content, filename, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 500);
+    }
+
+    function exportDataJSON() {
+      downloadBlob(JSON.stringify({ app: 'Proxi CRM', exportedAt: new Date().toISOString(), prospects }, null, 2), `proxi-crm-${getDayKey(new Date())}.json`, 'application/json');
+      toast('Sauvegarde JSON téléchargée');
+    }
+
+    function exportDataCSV() {
+      if (typeof XLSX === 'undefined') return toast('SheetJS indisponible');
+      const ws = XLSX.utils.json_to_sheet(buildExportRows());
+      downloadBlob('\uFEFF' + XLSX.utils.sheet_to_csv(ws, { FS: ';' }), `proxi-crm-${getDayKey(new Date())}.csv`, 'text/csv;charset=utf-8;');
+      toast('Export CSV téléchargé');
+    }
+
+    function exportDataExcel() {
+      if (typeof XLSX === 'undefined') return toast('SheetJS indisponible');
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(buildExportRows()), 'Adresses');
+      XLSX.writeFile(wb, `proxi-crm-${getDayKey(new Date())}.xlsx`);
+      toast('Export Excel téléchargé');
+    }
+
+    function triggerImportFile(accept) {
+      const input = document.getElementById('import-file-input');
+      input.accept = accept; input.value = ''; input.click();
+    }
+
+    function handleImportFile(event) {
+      const file = event.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async e => {
+        try {
+          if (file.name.toLowerCase().endsWith('.json')) {
+            const parsed = JSON.parse(String(e.target.result || '{}'));
+            const arr = Array.isArray(parsed) ? parsed : parsed.prospects;
+            if (!Array.isArray(arr)) return toast('JSON invalide');
+            prospects = arr.map((x, i) => ({ ...x, id: Number(x.id) || i + 1 }));
+            saveData(); refreshAll(); toast(`Restauré (${prospects.length} fiches)`);
+            return;
+          }
+          if (typeof XLSX === 'undefined') return toast('SheetJS indisponible');
+          const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+          let nextId = prospects.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+          const added = await Promise.all(rows.map(async r => {
+            const addr = String(r.adresse || r.address || 'Adresse importée').trim();
+            let lat = Number(r.lat);
+            let lng = Number(r.lng);
+            if ((!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) && addr) {
+              const geo = await geocodeAddress(addr);
+              if (geo) { lat = geo.lat; lng = geo.lng; }
+            }
+            return {
+              id: nextId++,
+              address: addr,
+              occupant: String(r.occupant || '').trim(),
+              phone: String(r.telephone || r.phone || '').trim(),
+              habitat: String(r.habitat || 'Maison').includes('Appart') ? 'Appart' : 'Maison',
+              status: STATUS[r.statut] ? r.statut : 'a_repasser',
+              rendezVous: String(r.rendezVous || '').trim(),
+              lat: Number.isFinite(lat) ? lat : 48.84,
+              lng: Number.isFinite(lng) ? lng : -0.885,
+              note: String(r.note || '').trim(),
+              visitedAt: new Date().toISOString(),
+              census: null
+            };
+          }));
+          prospects = [...added, ...prospects];
+          saveData(); refreshAll(); toast(`${added.length} fiche(s) importée(s) et géocodée(s)`);
+        } catch (err) {
+          toast('Erreur import');
+        }
+      };
+      if (file.name.toLowerCase().endsWith('.json')) reader.readAsText(file);
+      else reader.readAsArrayBuffer(file);
+    }
+
+    function setupManifest() {
+      try {
+        const iconHref = new URL(APP_ICON_URL, window.location.href).href;
+        const blob = new Blob([JSON.stringify({
+          name: 'Proxi CRM',
+          short_name: 'Proxi CRM',
+          start_url: '.',
+          display: 'standalone',
+          theme_color: '#0284c7',
+          background_color: '#0f172a',
+          icons: [
+            { src: iconHref, sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+          ]
+        })], { type: 'application/manifest+json' });
+        const link = document.createElement('link');
+        link.rel = 'manifest'; link.href = URL.createObjectURL(blob);
+        document.head.appendChild(link);
+      } catch (e) {}
+    }
+      function renderDashboard() {
+      const kpiGrid = document.getElementById('kpi-grid');
+      const barsEl = document.getElementById('status-bars');
+      const donutEl = document.getElementById('passages-donut');
+      const totalLabelEl = document.getElementById('passages-total-label');
+      const rdvEl = document.getElementById('dashboard-upcoming-rdv');
+
+      const cutoff = Date.now() - periodDays * 86400e3;
+      const filtered = prospects.filter(p => {
+        if (!p.visitedAt) return true;
+        const ts = new Date(p.visitedAt).getTime();
+        return Number.isNaN(ts) || ts >= cutoff;
+      });
+
+      const counts = {
+        total: filtered.length,
+        a_repasser: 0,
+        effectue: 0,
+        refuse: 0,
+        absent: 0,
+        vide: 0
+      };
+      filtered.forEach(p => {
+        const s = STATUS[p.status] ? p.status : 'a_repasser';
+        counts[s] += 1;
+      });
+
+      if (totalLabelEl) {
+        totalLabelEl.textContent = `${counts.total} passage${counts.total > 1 ? 's' : ''}`;
+      }
+
+      if (kpiGrid) {
+        const tiles = [
+          { key: 'all', label: 'Total', value: counts.total, bg: 'bg-slate-100', text: 'text-slate-900', sub: 'text-slate-500', icon: 'route' },
+          { key: 'effectue', label: 'Effectué', value: counts.effectue, bg: 'bg-emerald-600', text: 'text-white', sub: 'text-emerald-100', icon: 'check-circle-2' },
+          { key: 'a_repasser', label: 'À repasser', value: counts.a_repasser, bg: 'bg-amber-500', text: 'text-white', sub: 'text-amber-100', icon: 'rotate-cw' },
+          { key: 'refuse', label: 'Refusé', value: counts.refuse, bg: 'bg-rose-600', text: 'text-white', sub: 'text-rose-100', icon: 'ban' },
+          { key: 'absent', label: 'Absent', value: counts.absent, bg: 'bg-sky-600', text: 'text-white', sub: 'text-sky-100', icon: 'user-x' },
+          { key: 'vide', label: 'Vide', value: counts.vide, bg: 'bg-slate-500', text: 'text-white', sub: 'text-slate-100', icon: 'home' }
+        ];
+        kpiGrid.innerHTML = tiles.map(t => `
+          <button type="button" onclick="openFilteredHistoryFromDashboard('${t.key}')" class="${t.bg} ${t.text} rounded-2xl p-3.5 shadow-sm flex flex-col items-center justify-center text-center transition-transform active:scale-95">
+            <i data-lucide="${t.icon}" class="w-4 h-4 opacity-90 mb-1"></i>
+            <span class="text-2xl font-extrabold leading-none">${t.value}</span>
+            <span class="text-[11px] font-semibold mt-1 ${t.sub}">${escapeHtml(t.label)}</span>
+          </button>
+        `).join('');
+      }
+
+      const rows = [
+        { key: 'effectue', label: 'Effectués', color: '#15803d', icon: 'check' },
+        { key: 'a_repasser', label: 'À repasser', color: '#f97316', icon: 'rotate-cw' },
+        { key: 'refuse', label: 'Refusés', color: '#ef4444', icon: 'ban' },
+        { key: 'absent', label: 'Absents', color: '#06b6d4', icon: 'user-x' },
+        { key: 'vide', label: 'Maisons vides', color: '#6b7280', icon: 'home' }
+      ];
+
+      if (barsEl) {
+        barsEl.innerHTML = rows.map(r => {
+          const n = counts[r.key] || 0;
+          return `
+            <button type="button" onclick="openFilteredHistoryFromDashboard('${r.key}')" class="w-full flex items-center justify-between gap-3 py-1.5 px-2 rounded-xl hover:bg-slate-50 transition-colors text-left">
+              <span class="flex items-center gap-3 min-w-0">
+                <span class="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0 shadow-sm" style="background:${r.color}">
+                  <i data-lucide="${r.icon}" class="w-4 h-4"></i>
+                </span>
+                <span class="text-sm font-semibold text-slate-800 truncate">${escapeHtml(r.label)}</span>
+              </span>
+              <span class="text-base font-extrabold tabular-nums" style="color:${r.color}">${n}</span>
+            </button>
+          `;
+        }).join('');
+      }
+
+      if (donutEl) {
+        const total = counts.total;
+        if (!total) {
+          donutEl.innerHTML = `
+            <div class="w-44 h-44 rounded-full border-[18px] border-slate-100 flex items-center justify-center text-center p-4">
+              <span class="text-xs font-semibold text-slate-400">Aucun passage</span>
+            </div>
+          `;
+        } else {
+          const cx = 110;
+          const cy = 110;
+          const rOuter = 98;
+          const rInner = 48;
+          let currentAngle = -Math.PI / 2;
+          const segments = [];
+
+          rows.forEach(r => {
+            const val = counts[r.key] || 0;
+            if (val <= 0) return;
+            const angle = (val / total) * Math.PI * 2;
+            const startAngle = currentAngle;
+            const endAngle = currentAngle + angle;
+            currentAngle = endAngle;
+
+            const x1o = cx + rOuter * Math.cos(startAngle);
+            const y1o = cy + rOuter * Math.sin(startAngle);
+            const x2o = cx + rOuter * Math.cos(endAngle);
+            const y2o = cy + rOuter * Math.sin(endAngle);
+            const x2i = cx + rInner * Math.cos(endAngle);
+            const y2i = cy + rInner * Math.sin(endAngle);
+            const x1i = cx + rInner * Math.cos(startAngle);
+            const y1i = cy + rInner * Math.sin(startAngle);
+            const largeArc = angle > Math.PI ? 1 : 0;
+
+            const pathData = angle >= Math.PI * 1.999
+              ? `M ${cx - rOuter} ${cy} A ${rOuter} ${rOuter} 0 1 0 ${cx + rOuter} ${cy} A ${rOuter} ${rOuter} 0 1 0 ${cx - rOuter} ${cy} Z M ${cx - rInner} ${cy} A ${rInner} ${rInner} 0 1 1 ${cx + rInner} ${cy} A ${rInner} ${rInner} 0 1 1 ${cx - rInner} ${cy} Z`
+              : `M ${x1o.toFixed(2)} ${y1o.toFixed(2)} A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${x2o.toFixed(2)} ${y2o.toFixed(2)} L ${x2i.toFixed(2)} ${y2i.toFixed(2)} A ${rInner} ${rInner} 0 ${largeArc} 0 ${x1i.toFixed(2)} ${y1i.toFixed(2)} Z`;
+
+            const pct = (val / total) * 100;
+            const midAngle = (startAngle + endAngle) / 2;
+            const rLabel = (rOuter + rInner) / 2;
+            const lx = cx + rLabel * Math.cos(midAngle);
+            const ly = cy + rLabel * Math.sin(midAngle);
+
+            segments.push(`
+              <path d="${pathData}" fill="${r.color}" stroke="#ffffff" stroke-width="2.5" fill-rule="evenodd" />
+              ${pct >= 4.5 ? `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-size="13" font-weight="800">${pct.toFixed(1)}%</text>` : ''}
+            `);
+          });
+
+          donutEl.innerHTML = `
+            <svg viewBox="0 0 220 220" class="w-full h-auto overflow-visible" role="img" aria-label="Répartition des passages en pourcentage">
+              ${segments.join('')}
+            </svg>
+          `;
+        }
+      }
+
+      if (rdvEl) {
+        const upcoming = prospects
+          .filter(p => p.rendezVous && !Number.isNaN(new Date(p.rendezVous).getTime()))
+          .sort((a, b) => new Date(a.rendezVous) - new Date(b.rendezVous))
+          .slice(0, 5);
+        rdvEl.innerHTML = upcoming.length
+          ? upcoming.map(p => `
+              <button type="button" onclick="openDetailModal(${p.id})" class="w-full text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(p.address)}</p>
+                  <p class="text-[11px] text-slate-500 truncate">${escapeHtml(p.occupant || 'Occupant non renseigné')}</p>
+                </div>
+                <span class="text-[11px] font-semibold text-indigo-700 shrink-0">${new Date(p.rendezVous).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              </button>
+            `).join('')
+          : '<p class="text-xs text-slate-400">Aucun rendez-vous à venir.</p>';
+      }
+      if (typeof lucide !== 'undefined' && lucide.createIcons) {
+        try { lucide.createIcons(); } catch (e) {}
+      }
+    }
+
+    function openFilteredHistoryFromDashboard(statusKey) {
+      const sel = document.getElementById('history-status-filter');
+      if (sel) sel.value = statusKey || 'all';
+      switchTab('history');
+    }
+
+    function renderHistory() {
+      const container = document.getElementById('history-list');
+      if (!container) return;
+
+      const query = String(document.getElementById('history-search')?.value || '').trim().toLowerCase();
+      const statusFilter = String(document.getElementById('history-status-filter')?.value || 'all');
+
+      const list = prospects.filter(p => {
+        if (!p) return false;
+        if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+        if (!query) return true;
+        const hay = `${p.address || ''} ${p.occupant || ''} ${p.phone || ''} ${p.note || ''}`.toLowerCase();
+        return hay.includes(query);
+      });
+
+      if (!list.length) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center">
+            <p class="font-semibold text-slate-800">Aucune adresse trouvée</p>
+            <p class="text-xs text-slate-500 mt-1">Modifiez votre recherche ou votre filtre de statut.</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = list.map(p => {
+        const cfg = STATUS[p.status] || STATUS.a_repasser;
+        const occCount = p.census?.occupants?.length || 0;
+        return `
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div class="min-w-0 space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${cfg.badge}">${escapeHtml(cfg.label)}</span>
+                <span class="text-[11px] text-slate-400">${escapeHtml(p.habitat || 'Maison')}</span>
+                ${occCount ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">Recensement (${occCount})</span>` : ''}
+              </div>
+              <p class="font-bold text-slate-900 truncate">${escapeHtml(p.address)}</p>
+              <p class="text-xs text-slate-500 truncate">${escapeHtml(p.occupant || 'Occupant non renseigné')}${p.phone ? ` • ${escapeHtml(p.phone)}` : ''}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" onclick="openDetailModal(${p.id})" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold">Consulter</button>
+              <button type="button" onclick="openEditModal(${p.id})" class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold">Modifier</button>
+              <button type="button" onclick="openCensusModal(${p.id})" class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold">Recenser</button>
+              <button type="button" onclick="deleteProspect(${p.id})" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">Supprimer</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderCalendar() {
+      const container = document.getElementById('calendar-container');
+      const labelEl = document.getElementById('calendar-range-label');
+      const summaryEl = document.getElementById('calendar-summary');
+      if (!container) return;
+
+      const rdvs = prospects
+        .filter(p => p.rendezVous && !Number.isNaN(new Date(p.rendezVous).getTime()))
+        .sort((a, b) => new Date(a.rendezVous) - new Date(b.rendezVous));
+
+      if (summaryEl) summaryEl.textContent = `${rdvs.length} RDV`;
+      if (labelEl) {
+        labelEl.textContent = calendarMode === 'month'
+          ? calendarAnchor.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+          : calendarMode === 'week'
+            ? `Semaine du ${calendarAnchor.toLocaleDateString('fr-FR')}`
+            : 'Tous les rendez-vous planifiés';
+      }
+
+      if (!rdvs.length) {
+        container.innerHTML = '<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Aucun rendez-vous planifié.</div>';
+        return;
+      }
+
+      const grouped = {};
+      rdvs.forEach(p => {
+        const key = getDayKey(p.rendezVous);
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(p);
+      });
+
+      container.innerHTML = Object.entries(grouped).map(([key, items]) => `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 shadow-sm">
+          <div class="flex items-center justify-between text-xs font-bold text-slate-700 border-b border-slate-100 pb-2">
+            <span>${escapeHtml(key)}</span>
+            <span>${items.length} RDV</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            ${items.map(p => `
+              <button type="button" onclick="openDetailModal(${p.id})" class="text-left p-3 rounded-xl border border-slate-200 hover:bg-slate-50">
+                <p class="text-xs font-bold text-indigo-700">${new Date(p.rendezVous).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</p>
+                <p class="text-sm font-semibold text-slate-900 truncate">${escapeHtml(p.address)}</p>
+                <p class="text-xs text-slate-500 truncate">${escapeHtml(p.occupant || '')}</p>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function setPeriod(days) {
+      periodDays = Number(days) || 7;
+      document.querySelectorAll('.period-btn').forEach(btn => {
+        const active = Number(btn.dataset.period) === periodDays;
+        btn.className = active
+          ? 'period-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white'
+          : 'period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100';
+      });
+      renderDashboard();
+    }
+
+    function setCalendarMode(mode) {
+      calendarMode = mode || 'agenda';
+      document.querySelectorAll('.cal-mode-btn').forEach(btn => {
+        const active = btn.dataset.calMode === calendarMode;
+        btn.className = active
+          ? 'cal-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white'
+          : 'cal-mode-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100';
+      });
+      renderCalendar();
+    }
+
+    function shiftCalendar(delta) {
+      const d = new Date(calendarAnchor);
+      if (calendarMode === 'month') d.setMonth(d.getMonth() + delta);
+      else if (calendarMode === 'week') d.setDate(d.getDate() + delta * 7);
+      else d.setDate(d.getDate() + delta * 14);
+      calendarAnchor = d;
+      renderCalendar();
+    }
+
+    function resetCalendarToday() {
+      calendarAnchor = new Date();
+      renderCalendar();
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length) {
+            prospects = parsed;
+            return;
+          }
+        }
+      } catch (e) {}
+      prospects = DEMO_DATA.map(x => ({ ...x }));
+      saveData(false);
+    }
+
+    function resetDemoData() {
+      prospects = DEMO_DATA.map(x => ({ ...x }));
+      saveData(false);
+      refreshAll();
+      toast('Données de démonstration restaurées');
+    }
+
+    function updateBadges() {
+      const totalEl = document.getElementById('sidebar-count');
+      const rdvEl = document.getElementById('sidebar-rdv-count');
+      if (totalEl) totalEl.textContent = String(prospects.length);
+      if (rdvEl) rdvEl.textContent = String(prospects.filter(p => Boolean(p && p.rendezVous)).length);
+    }
+
+    function switchTab(tab) {
+      const validTabs = ['dashboard', 'map', 'history', 'calendar'];
+      currentTab = validTabs.includes(tab) ? tab : 'dashboard';
+
+      validTabs.forEach(t => {
+        const view = document.getElementById(`view-${t}`);
+        if (view) view.classList.toggle('hidden', t !== currentTab);
+      });
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.dataset.nav === currentTab;
+        btn.className = active
+          ? 'nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium bg-indigo-600 text-white'
+          : 'nav-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-slate-800';
+      });
+
+      document.querySelectorAll('.mnav-btn').forEach(btn => {
+        const active = btn.dataset.mnav === currentTab;
+        btn.className = active
+          ? 'mnav-btn py-1.5 rounded-xl text-[11px] font-semibold text-indigo-600'
+          : 'mnav-btn py-1.5 rounded-xl text-[11px] font-medium text-slate-500';
+      });
+
+      const subtitles = {
+        dashboard: 'Tableau de bord',
+        map: 'Carte interactive',
+        history: 'Historique',
+        calendar: 'Rendez-vous'
+      };
+      const subEl = document.getElementById('mobile-header-subtitle');
+      if (subEl) subEl.textContent = subtitles[currentTab] || 'Proxi CRM';
+
+      if (currentTab === 'dashboard') renderDashboard();
+      if (currentTab === 'history') renderHistory();
+      if (currentTab === 'calendar') renderCalendar();
+      if (currentTab === 'map') {
+        initMap();
+        renderMapMarkers();
+        setTimeout(() => {
+          if (map && typeof map.invalidateSize === 'function') map.invalidateSize();
+        }, 80);
+      }
+    }
+
+    function updateNetworkBadge() {
+      const badge = document.getElementById('network-status-badge');
+      if (!badge) return;
+      const online = navigator.onLine !== false;
+      badge.className = online
+        ? 'flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-950 text-[11px] text-emerald-400 font-medium'
+        : 'flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-950 text-[11px] text-amber-400 font-medium';
+      badge.innerHTML = online
+        ? '<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>En ligne</span>'
+        : '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Hors-ligne</span>';
+    }
+
+    async function installPwaApp() {
+      if (!deferredPwaPrompt) {
+        toast('Installation indisponible sur ce navigateur');
+        return;
+      }
+      try {
+        deferredPwaPrompt.prompt();
+        await deferredPwaPrompt.userChoice;
+        deferredPwaPrompt = null;
+        document.getElementById('btn-install-pwa')?.classList.add('hidden');
+      } catch (e) {
+        toast('Installation annulée');
+      }
+    }
+
+    window.addEventListener('online', () => {
+      updateNetworkBadge();
+      if (cloudUser) syncCloudNow();
+    });
+    window.addEventListener('offline', updateNetworkBadge);
+    window.addEventListener('beforeinstallprompt', e => {
+      e.preventDefault();
+      deferredPwaPrompt = e;
+      document.getElementById('btn-install-pwa')?.classList.remove('hidden');
+    });
+
+    function refreshAll() {
+      updateBadges();
+      if (typeof renderDashboard === 'function') renderDashboard();
+      if (typeof renderHistory === 'function') renderHistory();
+      if (typeof renderCalendar === 'function') renderCalendar();
+      if (currentTab === 'map' && typeof renderMapMarkers === 'function') renderMapMarkers();
+      if (typeof lucide !== 'undefined' && lucide.createIcons) {
+        try { lucide.createIcons(); } catch (e) {}
+      }
+    }
+
+      Object.assign(window, {
+      switchTab,
+      renderDashboard,
+      openFilteredHistoryFromDashboard,
+      renderHistory,
+      renderCalendar,
+      setPeriod,
+      setCalendarMode,
+      shiftCalendar,
+      resetCalendarToday,
+      resetDemoData,
+      toast,
+      escapeHtml,
+      getDayKey,
+      openAddAddressModal,
+      openEditModal,
+      closeEditModal,
+      saveProspectForm,
+      openDetailModal,
+      closeDetailModal,
+      openCensusModal,
+      closeCensusModal,
+      addOccupantRow,
+      saveCensusForm,
+      deleteProspect,
+      deleteFromEditModal,
+      geocodeEditAddress,
+      setMapStatusFilter,
+      centerOnUser,
+      syncCloudNow,
+      exportDataExcel,
+      exportDataCSV,
+      exportDataJSON,
+      triggerImportFile,
+      handleImportFile,
+      installPwaApp
+    });
+
+    function initApp() {
+      setupManifest();
+      updateNetworkBadge();
+      updateCloudBadge('offline', 'Cloud : mode local');
+      if (typeof loadData === 'function') loadData();
+      refreshAll();
+      switchTab(currentTab);
+      initCloudSync();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initApp, { once: true });
+    else initApp();
+  </script>
+</body>
+</html>
